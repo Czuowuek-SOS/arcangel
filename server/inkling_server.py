@@ -13,6 +13,7 @@ import argparse
 import subprocess
 import ctypes
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -1073,14 +1074,35 @@ def make_handler(server):
             data = json.dumps(obj).encode()
             self.send_response(code)
             self.send_header("Content-Type", "application/json")
+            self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
+
+        def _check_auth(self):
+            key = getattr(server.args, "api_key", None)
+            if not key:
+                return True
+            auth = self.headers.get("Authorization", "")
+            token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+            if token and hmac.compare_digest(token, key):
+                return True
+            self._json(401, {"error": {"message": "Invalid or missing API key", "type": "authentication_error"}})
+            return False
+
+        def do_OPTIONS(self):
+            self.send_response(204)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+            self.end_headers()
 
         def do_GET(self):
             if self.path == "/health":
                 return self._json(200, {"status": "ok", "version": server.version})
             if self.path.rstrip("/") == "/v1/models":
+                if not self._check_auth():
+                    return
                 return self._json(200, {"object": "list", "data": [server.model_info]})
             if self.path.rstrip("/") == "/stats":
                 st = dict(server.stats)
@@ -1095,6 +1117,8 @@ def make_handler(server):
             path = self.path.rstrip("/")
             if path not in ("/v1/chat/completions", "/tokenize", "/v1/tokenize"):
                 return self._json(404, {"error": {"message": "not found"}})
+            if not self._check_auth():
+                return
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
             except json.JSONDecodeError as e:
@@ -1114,6 +1138,7 @@ def make_handler(server):
                 if stream:
                     self.send_response(200)
                     self.send_header("Content-Type", "text/event-stream")
+                    self.send_header("Access-Control-Allow-Origin", "*")
                     self.send_header("Cache-Control", "no-cache")
                     self.send_header("Transfer-Encoding", "chunked")
                     self.end_headers()
@@ -1202,6 +1227,7 @@ def main():
                     help="host RAM for stashed conversations (default: a quarter of the machine's RAM)")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8082)
+    ap.add_argument("--api-key", default=None, help="optional Bearer API key required on /v1/* endpoints")
     ap.add_argument("--name", default="inkling-2-mini")
     ap.add_argument("--reasoning-effort", default="low")
     ap.add_argument("--temperature", type=float, default=1.0)
