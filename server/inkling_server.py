@@ -1215,7 +1215,31 @@ def make_handler(server):
     return Handler
 
 
+def _load_dotenv():
+    here = Path(__file__).resolve().parent
+    for env_path in (here.parent / ".env", here / ".env"):
+        if not env_path.is_file():
+            continue
+        try:
+            for raw in env_path.read_text(encoding="utf-8").splitlines():
+                line = raw.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                if line.startswith("export "):
+                    line = line[7:].strip()
+                k, v = line.split("=", 1)
+                k = k.strip()
+                v = v.strip()
+                if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
+                    v = v[1:-1]
+                if k:
+                    os.environ.setdefault(k, v)
+        except OSError:
+            pass
+
+
 def main():
+    _load_dotenv()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--model", required=True)
     ap.add_argument("--lib", default=None, help="libinkling.so (default: ../build/libinkling.so)")
@@ -1227,7 +1251,8 @@ def main():
                     help="host RAM for stashed conversations (default: a quarter of the machine's RAM)")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8082)
-    ap.add_argument("--api-key", default=None, help="optional Bearer API key required on /v1/* endpoints")
+    ap.add_argument("--api-key", default=os.environ.get("ARCANGEL_API_KEY") or os.environ.get("API_KEY") or None,
+                    help="optional Bearer API key required on /v1/* endpoints (default: ARCANGEL_API_KEY or API_KEY from env/.env)")
     ap.add_argument("--name", default="inkling-2-mini")
     ap.add_argument("--reasoning-effort", default="low")
     ap.add_argument("--temperature", type=float, default=1.0)
